@@ -3849,6 +3849,43 @@ def test_completion_cost_service_tier_priority(_local_model_cost_map):
     )
 
 
+def test_completion_cost_explicit_service_tier_param_defers_to_served_tier(_local_model_cost_map):
+    """Regression: an explicit ``service_tier`` kwarg on ``completion_cost`` must still defer to the
+    tier the response reports served, the same way the ``optional_params`` request tier does.
+
+    Before the fix, passing ``service_tier`` directly bypassed ``_resolve_billable_service_tier``
+    entirely, so a caller that forwarded the request's tier as that kwarg (as OpenAI Responses
+    cost tracking does) would bill flex/priority rates for a request OpenAI actually served on
+    the default tier.
+    """
+    from litellm import completion_cost
+
+    model = "gpt-5-nano"
+    usage = Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+
+    response_served_default = ModelResponse(usage=usage, model=model)
+    setattr(response_served_default, "service_tier", "default")
+
+    cost_with_explicit_flex_kwarg = completion_cost(
+        completion_response=response_served_default,
+        model=model,
+        custom_llm_provider="openai",
+        optional_params={"service_tier": "flex"},
+        service_tier="flex",
+    )
+
+    cost_served_default = completion_cost(
+        completion_response=response_served_default,
+        model=model,
+        custom_llm_provider="openai",
+    )
+
+    assert cost_with_explicit_flex_kwarg == pytest.approx(cost_served_default), (
+        "an explicit service_tier kwarg must defer to the served tier on the response, "
+        "not bypass resolution and bill the requested tier outright"
+    )
+
+
 def test_completion_cost_service_tier_for_bedrock(_local_model_cost_map):
     """Test that Bedrock cost calculation applies service_tier-specific pricing."""
     from litellm import completion_cost
