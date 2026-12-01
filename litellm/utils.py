@@ -6022,14 +6022,23 @@ def _get_model_info_helper(  # noqa: PLR0915
                 cache_creation_input_token_cost_above_200k_tokens=_model_info.get(
                     "cache_creation_input_token_cost_above_200k_tokens", None
                 ),
+                cache_creation_input_token_cost_above_1hr_above_200k_tokens=_model_info.get(
+                    "cache_creation_input_token_cost_above_1hr_above_200k_tokens", None
+                ),
                 cache_read_input_token_cost=_model_info.get(
                     "cache_read_input_token_cost", None
                 ),
                 cache_read_input_token_cost_above_200k_tokens=_model_info.get(
                     "cache_read_input_token_cost_above_200k_tokens", None
                 ),
+                cache_read_input_token_cost_above_200k_tokens_priority=_model_info.get(
+                    "cache_read_input_token_cost_above_200k_tokens_priority", None
+                ),
                 cache_read_input_token_cost_above_272k_tokens=_model_info.get(
                     "cache_read_input_token_cost_above_272k_tokens", None
+                ),
+                cache_read_input_token_cost_above_272k_tokens_priority=_model_info.get(
+                    "cache_read_input_token_cost_above_272k_tokens_priority", None
                 ),
                 cache_read_input_token_cost_above_512k_tokens=_model_info.get(
                     "cache_read_input_token_cost_above_512k_tokens", None
@@ -6052,8 +6061,17 @@ def _get_model_info_helper(  # noqa: PLR0915
                 input_cost_per_token_above_200k_tokens=_model_info.get(
                     "input_cost_per_token_above_200k_tokens", None
                 ),
+                input_cost_per_token_above_200k_tokens_priority=_model_info.get(
+                    "input_cost_per_token_above_200k_tokens_priority", None
+                ),
+                input_cost_per_token_above_256k_tokens=_model_info.get(
+                    "input_cost_per_token_above_256k_tokens", None
+                ),
                 input_cost_per_token_above_272k_tokens=_model_info.get(
                     "input_cost_per_token_above_272k_tokens", None
+                ),
+                input_cost_per_token_above_272k_tokens_priority=_model_info.get(
+                    "input_cost_per_token_above_272k_tokens_priority", None
                 ),
                 input_cost_per_token_above_512k_tokens=_model_info.get(
                     "input_cost_per_token_above_512k_tokens", None
@@ -6110,8 +6128,17 @@ def _get_model_info_helper(  # noqa: PLR0915
                 output_cost_per_token_above_200k_tokens=_model_info.get(
                     "output_cost_per_token_above_200k_tokens", None
                 ),
+                output_cost_per_token_above_200k_tokens_priority=_model_info.get(
+                    "output_cost_per_token_above_200k_tokens_priority", None
+                ),
+                output_cost_per_token_above_256k_tokens=_model_info.get(
+                    "output_cost_per_token_above_256k_tokens", None
+                ),
                 output_cost_per_token_above_272k_tokens=_model_info.get(
                     "output_cost_per_token_above_272k_tokens", None
+                ),
+                output_cost_per_token_above_272k_tokens_priority=_model_info.get(
+                    "output_cost_per_token_above_272k_tokens_priority", None
                 ),
                 output_cost_per_token_above_512k_tokens=_model_info.get(
                     "output_cost_per_token_above_512k_tokens", None

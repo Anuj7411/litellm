@@ -258,6 +258,95 @@ def test_gpt_image_2_snapshot_model_info(local_model_cost_map):
     assert model_info["output_cost_per_image_token"] == 3e-05
 
 
+def test_get_model_info_surfaces_above_256k_token_threshold_pricing(
+    local_model_cost_map,
+):
+    """
+    Regression test: `openrouter/qwen/qwen3.5-plus-02-15` in
+    model_prices_and_context_window.json carries
+    `input_cost_per_token_above_256k_tokens` / `output_cost_per_token_above_256k_tokens`,
+    but `_get_model_info_helper()` built the returned `ModelInfoBase` from an
+    explicit kwarg list that never included the `_above_256k_tokens` keys, so
+    they were silently dropped and every request billed the base rate
+    regardless of prompt size.
+    """
+    raw_entry = litellm.model_cost["openrouter/qwen/qwen3.5-plus-02-15"]
+    assert raw_entry["input_cost_per_token_above_256k_tokens"] == 5e-07
+    assert raw_entry["output_cost_per_token_above_256k_tokens"] == 3e-06
+
+    model_info = litellm.get_model_info(model="openrouter/qwen/qwen3.5-plus-02-15")
+    assert model_info["input_cost_per_token_above_256k_tokens"] == 5e-07
+    assert model_info["output_cost_per_token_above_256k_tokens"] == 3e-06
+
+    from litellm.types.utils import Usage
+
+    usage = Usage(prompt_tokens=300_000, completion_tokens=1_000, total_tokens=301_000)
+    prompt_cost, completion_cost = litellm.cost_per_token(
+        model="openrouter/qwen/qwen3.5-plus-02-15",
+        usage_object=usage,
+        custom_llm_provider="openrouter",
+    )
+
+    # Above the 256k threshold, the whole request is billed at the
+    # above-threshold rate, not the base rate.
+    expected_prompt_cost = 300_000 * 5e-07
+    expected_completion_cost = 1_000 * 3e-06
+    assert prompt_cost == pytest.approx(expected_prompt_cost)
+    assert completion_cost == pytest.approx(expected_completion_cost)
+
+
+def test_router_custom_pricing_honors_above_threshold_token_fields():
+    """
+    Regression test: a deployment configuring custom pricing with an
+    `*_above_<N>k_tokens` field used by the bundled cost map (e.g. the 256k
+    tier used by newer high-context models) had that field silently dropped,
+    because `CustomPricingLiteLLMParams` did not declare it, so
+    `Router._create_deployment` never copied it into the registered
+    model-cost entry and every request billed the base rate.
+    """
+    from litellm import ModelResponse, Router
+    from litellm.types.utils import Usage
+
+    custom_rates = {
+        "input_cost_per_token": 5e-07,
+        "output_cost_per_token": 3e-06,
+        "input_cost_per_token_above_256k_tokens": 2e-06,
+        "output_cost_per_token_above_256k_tokens": 6e-06,
+    }
+    router = Router(
+        model_list=[
+            {
+                "model_name": "custom-high-context-model",
+                "litellm_params": {
+                    "model": "openai/some-high-context-model",
+                    "api_key": "sk-test",
+                    **custom_rates,
+                },
+                "model_info": {"id": "custom-high-context-deployment"},
+            }
+        ]
+    )
+
+    registered = litellm.model_cost["custom-high-context-deployment"]
+    assert registered["input_cost_per_token_above_256k_tokens"] == 2e-06
+    assert registered["output_cost_per_token_above_256k_tokens"] == 6e-06
+
+    usage = Usage(prompt_tokens=300_000, completion_tokens=1_000, total_tokens=301_000)
+    mock_response = ModelResponse(
+        model="custom-high-context-model",
+        choices=[{"message": {"role": "assistant", "content": "ok"}, "index": 0}],
+        usage=usage,
+    )
+    response = router.completion(
+        model="custom-high-context-model",
+        messages=[{"role": "user", "content": "x"}],
+        mock_response=mock_response,
+    )
+
+    expected_cost = 300_000 * 2e-06 + 1_000 * 6e-06
+    assert response._hidden_params["response_cost"] == pytest.approx(expected_cost)
+
+
 def test_azure_gpt_image_2_model_info(local_model_cost_map):
     model, custom_llm_provider, _, _ = litellm.get_llm_provider(
         model="azure/gpt-image-2"
