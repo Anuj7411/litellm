@@ -71,6 +71,22 @@ def test_file_search_cost():
     assert cost == 0.0025  # $2.50/1000 calls = 0.0025 per call
 
 
+def test_file_search_cost_per_1k_calls_model_info_override_is_divided_by_1000():
+    """
+    Regression: a deployment's ``file_search_cost_per_1k_calls`` names the price for
+    1,000 calls (matching OpenAI's own "$2.50/1k calls" rate card and the sibling
+    ``computer_use_input_cost_per_1k_tokens`` field, which this same module divides by
+    1000 before billing). Billing it unscaled charged $2.50 for a single file search
+    call instead of $0.0025 -- a 1000x overcharge.
+    """
+    file_search: Final = FileSearchTool(type="file_search")
+    cost: Final = StandardBuiltInToolCostTracking.get_cost_for_file_search(
+        file_search=file_search,
+        model_info={"file_search_cost_per_1k_calls": 2.5},
+    )
+    assert cost == 0.0025
+
+
 # Test edge cases
 def test_none_inputs():
     # Test with None inputs
