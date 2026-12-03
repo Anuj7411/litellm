@@ -2799,6 +2799,32 @@ def test_default_image_cost_calculator_matches_provider_first_quality_key(
     assert cost == litellm.model_cost[priced_key]["input_cost_per_pixel"] * pixels
 
 
+def test_default_image_cost_calculator_gpt_image_1_unspecified_quality_bills_medium():
+    """
+    Regression test: gpt-image-1 pricing only exists under the "low", "medium",
+    and "high" quality tiers in the cost map. When the caller does not pass a
+    "quality" (e.g. the OpenAI passthrough endpoint, where the request body may
+    omit it), the calculator must bill at the "medium" tier it documents as the
+    default, not silently fall back to "high" and overcharge the caller.
+    """
+    from litellm.cost_calculator import default_image_cost_calculator
+
+    medium_price: Final = litellm.model_cost["medium/1024-x-1024/gpt-image-1"]["input_cost_per_image"]
+    high_price: Final = litellm.model_cost["high/1024-x-1024/gpt-image-1"]["input_cost_per_image"]
+    assert medium_price != high_price
+
+    cost: Final = default_image_cost_calculator(
+        model="gpt-image-1",
+        custom_llm_provider="openai",
+        quality=None,
+        n=1,
+        size="1024x1024",
+    )
+
+    assert cost == medium_price
+    assert cost != high_price
+
+
 def test_cost_calculator_with_cache_creation():
     from litellm import completion_cost
     from litellm.types.utils import Choices, Message, Usage
