@@ -46,12 +46,20 @@ def per_second_pricing_cost_from_info(
     cost_per_second: Final = model_info.get("cost_per_second")
     input_cost_per_second: Final = model_info.get("input_cost_per_second")
     output_cost_per_second: Final = model_info.get("output_cost_per_second")
+    # input_cost_per_second wins whenever it is billable (even if
+    # output_cost_per_second is also set - see
+    # test_cost_per_token_resolves_per_second_rate_precedence). But some
+    # models (e.g. output-only-priced async transcription) set
+    # input_cost_per_second to an explicit 0.0, which must not shadow a
+    # real output rate the way a merely-absent input rate would not.
     resolved_cost_per_second: Final = (
         cost_per_second
         if cost_per_second is not None
         else input_cost_per_second
-        if input_cost_per_second is not None
+        if input_cost_per_second is not None and input_cost_per_second > 0
         else output_cost_per_second
+        if output_cost_per_second is not None
+        else input_cost_per_second
     )
     if resolved_cost_per_second is None:
         return None
