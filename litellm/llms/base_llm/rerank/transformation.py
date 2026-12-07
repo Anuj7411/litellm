@@ -106,31 +106,33 @@ class BaseRerankConfig(ABC):
         model_info: ModelInfo | None = None,
     ) -> tuple[float, float]:
         """
-        Calculates the cost per query for a given rerank model.
+        Calculates the cost for a given rerank model, per query if the model is
+        priced with 'input_cost_per_query', else per token if priced with
+        'input_cost_per_token'.
 
         Input:
             - model: str, the model name without provider prefix
             - custom_llm_provider: str, the provider used for the model. If provided, used to check if the litellm model info is for that provider.
-            - num_queries: int, the number of queries to calculate the cost for
+            - billed_units: RerankBilledUnits, the usage units the provider billed for this call
             - model_info: ModelInfo, the model info for the given model
 
         Returns:
             Tuple[float, float] - prompt_cost_in_usd, completion_cost_in_usd
         """
 
-        if (
-            model_info is None
-            or "input_cost_per_query" not in model_info
-            or model_info["input_cost_per_query"] is None
-            or billed_units is None
-        ):
+        if model_info is None or billed_units is None:
             return 0.0, 0.0
 
-        search_units: Final = billed_units.get("search_units")
+        query_price: Final = model_info.get("input_cost_per_query")
+        if query_price is not None:
+            search_units: Final = billed_units.get("search_units")
+            if search_units is not None:
+                return query_price * search_units, 0.0
 
-        if search_units is None:
-            return 0.0, 0.0
+        token_price: Final = model_info.get("input_cost_per_token")
+        if token_price is not None:
+            total_tokens: Final = billed_units.get("total_tokens")
+            if total_tokens is not None:
+                return token_price * total_tokens, 0.0
 
-        prompt_cost: Final = model_info["input_cost_per_query"] * search_units
-
-        return prompt_cost, 0.0
+        return 0.0, 0.0

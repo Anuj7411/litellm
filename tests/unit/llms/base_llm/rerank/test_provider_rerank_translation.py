@@ -77,6 +77,21 @@ _CASES: Final[tuple[_Case, ...]] = (
         "billed_units": {"total_tokens": 4},
         "response_id": None,
     },
+    {
+        # Regression: together_ai/Salesforce/Llama-Rank-V1 is priced with
+        # 'input_cost_per_token' only (no 'input_cost_per_query'). The provider
+        # isn't in ProviderConfigManager.get_provider_rerank_config's explicit
+        # branches, so cost resolution falls back to CohereRerankConfig, which
+        # (via BaseRerankConfig) used to price only off 'search_units' and bill
+        # this call $0 no matter how many tokens were actually billed.
+        "id": "together_ai_token_priced_rerank",
+        "provider": "together_ai",
+        "kwargs": {"model": "together_ai/Salesforce/Llama-Rank-V1", "api_key": "together-offline"},
+        "url": "https://api.together.ai/v1/rerank",
+        "expected_cost_zero": False,
+        "billed_units": {"total_tokens": 4},
+        "response_id": "rerank-offline",
+    },
 )
 
 
@@ -103,6 +118,18 @@ def _canned_response(case: _Case) -> httpx.Response:
                     {"index": 1, "relevanceScore": 0.4},
                 ],
                 "usage": {"search_units": 1},
+            },
+        )
+    if case["provider"] == "together_ai":
+        return httpx.Response(
+            200,
+            json={
+                "id": "rerank-offline",
+                "results": [
+                    {"index": 0, "relevance_score": 0.95},
+                    {"index": 1, "relevance_score": 0.4},
+                ],
+                "usage": {"prompt_tokens": 4, "total_tokens": 4},
             },
         )
     return httpx.Response(
@@ -139,6 +166,11 @@ def _assert_translated_request(case: _Case, body: Mapping[str, JsonValue]) -> No
         assert body["query"] == {"text": "hello"}
         assert body["passages"] == [{"text": "hello"}, {"text": "world"}]
         assert body["top_k"] == 2
+    elif case["provider"] == "together_ai":
+        assert body["model"] == "Salesforce/Llama-Rank-V1"
+        assert body["query"] == "hello"
+        assert body["documents"] == ["hello", "world"]
+        assert body["top_n"] == 2
     else:
         assert body["model"] == "jina-reranker-v2-base-multilingual"
         assert body["query"] == "hello"
