@@ -5292,17 +5292,29 @@ def test_extract_cache_creation_tokens_zero_when_missing():
 
 def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
     """
-    Anthropic providers report cache tokens at the top level of Usage, and
-    `prompt_tokens` EXCLUDES them. The helper expects `prompt_tokens` to
-    include cache tokens, so cost_per_token must adjust before invoking it —
-    otherwise regular_prompt_tokens goes negative and clamps to 0.
+    Regression test for https://github.com/BerriAI/litellm/issues/40006.
+
+    AnthropicConfig.calculate_usage() already folds cache_read_input_tokens /
+    cache_creation_input_tokens into prompt_tokens, and also exposes those
+    counts as direct attributes on the Usage it returns. cost_per_token used
+    to treat the presence of those attributes as a signal that prompt_tokens
+    EXCLUDED cache tokens (true only for the legacy bare-kwarg calling
+    convention) and re-added them on top of an already-inflated
+    prompt_tokens, overcharging the cached portion of the request.
+
+    Built from the real transformation (not a hand-rolled Usage) so the test
+    tracks whatever shape Anthropic responses actually produce.
     """
-    usage = Usage(
-        prompt_tokens=2000,
-        completion_tokens=100,
-        total_tokens=2100,
-        cache_read_input_tokens=1500,
-        cache_creation_input_tokens=300,
+    from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+
+    usage = AnthropicConfig().calculate_usage(
+        usage_object={
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cache_creation_input_tokens": 2000,
+            "cache_read_input_tokens": 100_000,
+        },
+        reasoning_content=None,
     )
 
     response = ModelResponse(
@@ -5319,16 +5331,16 @@ def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
         model="anthropic/claude-3-5-sonnet",
         custom_llm_provider="anthropic",
         custom_cost_per_token={
-            "input_cost_per_token": 0.000003,
-            "output_cost_per_token": 0.000015,
-            "cache_read_input_token_cost": 0.0000003,
-            "cache_creation_input_token_cost": 0.00000375,
+            "input_cost_per_token": 0.000001,
+            "output_cost_per_token": 0.000005,
+            "cache_read_input_token_cost": 0.0000001,
+            "cache_creation_input_token_cost": 0.00000125,
         },
     )
 
-    # Anthropic prompt_tokens=2000 excludes cache. After normalization the
-    # helper sees 2000 + 1500 + 300 = 3800, of which 2000 are uncached.
-    expected = 2000 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375 + 100 * 0.000015
+    # Only the 10 fresh input tokens bill at the full input rate; the cache
+    # tokens already inside prompt_tokens bill once, at the cache rates.
+    expected = 10 * 0.000001 + 100_000 * 0.0000001 + 2000 * 0.00000125 + 20 * 0.000005
 
     assert cost == pytest.approx(expected)
 

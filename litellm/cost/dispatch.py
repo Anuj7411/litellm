@@ -116,14 +116,20 @@ def cost_per_token(
         )
 
     ## CUSTOM PRICING ##
-    # Normalize cache token counts across providers:
-    #   - OpenAI-compatible: usage.prompt_tokens_details.cached_tokens
-    #     (prompt_tokens already INCLUDES cached_tokens)
-    #   - Anthropic: usage.cache_read_input_tokens / cache_creation_input_tokens
-    #     (prompt_tokens does NOT include these — adjust before calling helper)
+    # Normalize cache token counts so the helper's "prompt_tokens already
+    # includes cache_read + cache_creation" invariant always holds:
+    #   - usage_object given: every current Usage producer (OpenAI-compatible
+    #     via prompt_tokens_details, Anthropic/Bedrock/github_copilot via
+    #     cache_read_input_tokens / cache_creation_input_tokens) already folds
+    #     the cache counts into prompt_tokens, so prompt_tokens needs no
+    #     adjustment here.
+    #   - no usage_object (legacy call with bare cache_read_input_tokens /
+    #     cache_creation_input_tokens kwargs): callers pass Anthropic's raw
+    #     input_tokens, which excludes cache tokens, so prompt_tokens must be
+    #     inflated before pricing.
     _cache_read_tokens: float = 0
     _cache_creation_tokens: float = 0
-    _is_anthropic_style = False
+    _needs_legacy_inflation = False
 
     if usage_object is not None:
         _pt_details: Final[PromptTokensDetailsWrapper | None] = getattr(usage_object, "prompt_tokens_details", None)
@@ -136,30 +142,24 @@ def cost_per_token(
                 getattr(_pt_details, "cache_write_tokens", 0) or getattr(_pt_details, "cache_creation_tokens", 0) or 0
             )
 
-        _anthropic_read: Final[int | None] = getattr(usage_object, "cache_read_input_tokens", None)
-        _anthropic_create: Final[int | None] = getattr(usage_object, "cache_creation_input_tokens", None)
-        if _anthropic_read is not None or _anthropic_create is not None:
-            _is_anthropic_style = True
+        if not _cache_read_tokens:
+            _anthropic_read: Final[int | None] = getattr(usage_object, "cache_read_input_tokens", None)
             if _anthropic_read is not None:
                 _cache_read_tokens = float(_anthropic_read)
+        if not _cache_creation_tokens:
+            _anthropic_create: Final[int | None] = getattr(usage_object, "cache_creation_input_tokens", None)
             if _anthropic_create is not None:
                 _cache_creation_tokens = float(_anthropic_create)
 
     if not _cache_read_tokens and cache_read_input_tokens:
         _cache_read_tokens = float(cache_read_input_tokens)
-        _is_anthropic_style = True
+        _needs_legacy_inflation = True
     if not _cache_creation_tokens and cache_creation_input_tokens:
         _cache_creation_tokens = float(cache_creation_input_tokens)
-        _is_anthropic_style = True
+        _needs_legacy_inflation = True
 
-    # Anthropic reports prompt_tokens as input_tokens (excluding cache tokens).
-    # Adjust so the helper's "prompt_tokens includes cache tokens" invariant holds.
-    copilot_chat_usage: Final = usage_object is not None and (
-        custom_llm_provider == "github_copilot"
-        or (custom_llm_provider is None and model_is_str and model.startswith("github_copilot/"))
-    )
     _normalized_prompt_tokens: Final = float(prompt_tokens) + (
-        _cache_read_tokens + _cache_creation_tokens if _is_anthropic_style and not copilot_chat_usage else 0
+        _cache_read_tokens + _cache_creation_tokens if _needs_legacy_inflation else 0
     )
 
     response_cost: Final = _cost_per_token_custom_pricing_helper(
