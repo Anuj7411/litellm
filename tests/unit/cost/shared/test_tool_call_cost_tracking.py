@@ -472,8 +472,35 @@ def test_web_search_call_count_reads_dict_output_items(local_model_cost_map):
     assert cost == pytest.approx(3 * per_call), f"3 dict-shaped web searches must bill 3 x ${per_call}, got ${cost}"
 
 
-# Note: File search integration test removed due to complex annotation detection logic
-# The unit tests in test_azure_assistant_cost_tracking.py provide comprehensive coverage
+def test_file_search_call_count_multiplied_by_call_count(local_model_cost_map):
+    """
+    Regression: file_search_call detection was binary like web_search_call used to be before
+    test_openai_responses_web_search_multiplied_by_call_count was fixed, so a Responses output with
+    multiple file searches was only billed once. OpenAI bills file_search at $2.50/1k calls, the same
+    per-call model as web_search; N calls must bill N times, and a single call must still bill exactly
+    once.
+    """
+    model: Final = "gpt-4.1"
+    tools: Final = StandardBuiltInToolsParams(file_search=FileSearchTool(type="file_search"))
+    per_call: Final = StandardBuiltInToolCostTracking.get_cost_for_file_search(
+        file_search=FileSearchTool(type="file_search")
+    )
+
+    for num_calls in (1, 3, 5):
+        output = [
+            {"type": "file_search_call", "id": f"fs_{i}", "status": "completed", "queries": ["q"]}
+            for i in range(num_calls)
+        ]
+        cost = StandardBuiltInToolCostTracking.get_cost_for_built_in_tools(
+            model=model,
+            response_object=_openai_responses_response(model, output),
+            usage=None,
+            custom_llm_provider="openai",
+            standard_built_in_tools_params=tools,
+        )
+        assert cost == pytest.approx(num_calls * per_call), (
+            f"{num_calls} file searches must bill {num_calls} x ${per_call}, got ${cost}"
+        )
 
 
 def test_response_includes_output_type_reads_dict_output_items():
