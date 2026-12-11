@@ -5620,31 +5620,41 @@ def test_extract_cache_creation_tokens_zero_when_missing():
 
 def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
     """
-    Anthropic providers report cache tokens at the top level of Usage, and
-    `prompt_tokens` EXCLUDES them. The helper expects `prompt_tokens` to
-    include cache tokens, so cost_per_token must adjust before invoking it —
-    otherwise regular_prompt_tokens goes negative and clamps to 0.
+    Regression test: a real Anthropic response with prompt caching, priced through
+    custom_cost_per_token, must not bill cache_read/cache_creation tokens twice.
+
+    AnthropicConfig.calculate_usage() folds cache_read_input_tokens and
+    cache_creation_input_tokens into Usage.prompt_tokens (the same inclusive
+    convention AmazonConverseConfig and VertexGeminiConfig use), so prompt_tokens
+    already counts every cached token once. A prior version of _caller_priced_cost
+    added the cache tokens on top of prompt_tokens a second time whenever
+    usage_object carried a top-level cache_read_input_tokens/cache_creation_input_tokens
+    attribute, roughly tripling the billed cost for this fixture.
     """
-    usage = Usage(
-        prompt_tokens=2000,
-        completion_tokens=100,
-        total_tokens=2100,
-        cache_read_input_tokens=1500,
-        cache_creation_input_tokens=300,
+    built_usage = litellm.AnthropicConfig().calculate_usage(
+        usage_object={
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "cache_read_input_tokens": 1500,
+            "cache_creation_input_tokens": 300,
+        },
+        reasoning_content=None,
     )
+    # prompt_tokens is the inclusive total: 100 regular + 1500 cache-read + 300 cache-write.
+    assert built_usage.prompt_tokens == 1900
 
     response = ModelResponse(
         id="test-id",
         created=1234567890,
-        model="anthropic/claude-3-5-sonnet",
+        model="claude-3-5-sonnet-20241022",
         object="chat.completion",
         choices=[],
-        usage=usage,
+        usage=built_usage,
     )
 
     cost = litellm.completion_cost(
         completion_response=response,
-        model="anthropic/claude-3-5-sonnet",
+        model="anthropic/claude-3-5-sonnet-20241022",
         custom_llm_provider="anthropic",
         custom_cost_per_token={
             "input_cost_per_token": 0.000003,
@@ -5654,9 +5664,8 @@ def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
         },
     )
 
-    # Anthropic prompt_tokens=2000 excludes cache. After normalization the
-    # helper sees 2000 + 1500 + 300 = 3800, of which 2000 are uncached.
-    expected = 2000 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375 + 100 * 0.000015
+    # Each token category billed exactly once: 100 regular + 1500 cache-read + 300 cache-write.
+    expected = 100 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375 + 50 * 0.000015
 
     assert cost == pytest.approx(expected)
 

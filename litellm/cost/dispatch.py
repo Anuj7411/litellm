@@ -127,8 +127,6 @@ def cost_per_token(
     )
 
     caller_priced: Final = _caller_priced_cost(
-        model=model,
-        custom_llm_provider=custom_llm_provider,
         usage_object=usage_object,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -232,8 +230,6 @@ class _PricedCall:
 
 def _caller_priced_cost(
     *,
-    model: object,
-    custom_llm_provider: str | None,
     usage_object: Usage | None,
     prompt_tokens: int,
     completion_tokens: int,
@@ -243,15 +239,20 @@ def _caller_priced_cost(
     custom_cost_per_token: CostPerToken | None,
     custom_cost_per_second: float | None,
 ) -> tuple[float, float] | None:
-    """Price the call from `custom_cost_per_token` or `custom_cost_per_second` when the caller passed one."""
+    """Price the call from `custom_cost_per_token` or `custom_cost_per_second` when the caller passed one.
+
+    `prompt_tokens` already includes cache_read/cache_creation tokens for every provider litellm
+    normalizes usage for (AnthropicConfig.calculate_usage, AmazonConverseConfig, VertexGeminiConfig,
+    github_copilot, ...), so only the split between "regular" and "cached" tokens happens here -
+    cache tokens are never added back on top of prompt_tokens.
+    """
     details: Final[PromptTokensDetailsWrapper | None] = getattr(usage_object, "prompt_tokens_details", None)
-    # OpenAI-style usage counts cached tokens inside prompt_tokens. Cache writes arrive as
-    # `cache_write_tokens` (kimi-k2) or `cache_creation_tokens`, as db_spend_update_writer reads them.
+    # Cache writes arrive as `cache_write_tokens` (kimi-k2) or `cache_creation_tokens`, as
+    # db_spend_update_writer reads them.
     openai_read: Final = float(getattr(details, "cached_tokens", 0) or 0)
     openai_creation: Final = float(
         getattr(details, "cache_write_tokens", 0) or getattr(details, "cache_creation_tokens", 0) or 0
     )
-    # Anthropic-style usage reports cache tokens beside prompt_tokens, which excludes them.
     anthropic_read: Final[int | None] = getattr(usage_object, "cache_read_input_tokens", None)
     anthropic_creation: Final[int | None] = getattr(usage_object, "cache_creation_input_tokens", None)
     usage_read: Final = openai_read if anthropic_read is None else float(anthropic_read)
@@ -259,22 +260,9 @@ def _caller_priced_cost(
 
     cache_read_tokens: Final = usage_read or float(cache_read_input_tokens or 0)
     cache_creation_tokens: Final = usage_creation or float(cache_creation_input_tokens or 0)
-    anthropic_style: Final = (
-        anthropic_read is not None
-        or anthropic_creation is not None
-        or (not usage_read and bool(cache_read_input_tokens))
-        or (not usage_creation and bool(cache_creation_input_tokens))
-    )
-    copilot_chat_usage: Final = usage_object is not None and (
-        custom_llm_provider == "github_copilot"
-        or (custom_llm_provider is None and isinstance(model, str) and model.startswith("github_copilot/"))
-    )
-    cache_tokens_outside_prompt: Final = (
-        cache_read_tokens + cache_creation_tokens if anthropic_style and not copilot_chat_usage else 0
-    )
 
     priced: Final = _cost_per_token_custom_pricing_helper(
-        prompt_tokens=float(prompt_tokens) + cache_tokens_outside_prompt,
+        prompt_tokens=float(prompt_tokens),
         completion_tokens=completion_tokens,
         response_time_ms=response_time_ms,
         cached_tokens=cache_read_tokens,
