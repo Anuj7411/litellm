@@ -426,6 +426,40 @@ def test_generic_cost_per_token_bills_cache_reads_at_input_rate_when_no_cache_re
     assert completion_cost == pytest.approx(380 * 9.7e-7)
 
 
+def test_generic_cost_per_token_honors_legacy_cache_hit_rate_when_cache_read_rate_is_unset() -> None:
+    model_info: Final = cast(
+        ModelInfo,
+        {
+            "key": "legacy-cache-hit-model",
+            "max_tokens": None,
+            "max_input_tokens": None,
+            "max_output_tokens": None,
+            "input_cost_per_token": 1e-6,
+            "input_cost_per_token_cache_hit": 2.5e-7,
+            "output_cost_per_token": 2e-6,
+            "litellm_provider": "openai",
+            "mode": "chat",
+            "supported_openai_params": None,
+        },
+    )
+    usage = Usage(
+        prompt_tokens=1000,
+        completion_tokens=100,
+        total_tokens=1100,
+        prompt_tokens_details=PromptTokensDetailsWrapper(cached_tokens=400),
+    )
+
+    prompt_cost, completion_cost = generic_cost_per_token(
+        model="legacy-cache-hit-model",
+        usage=usage,
+        custom_llm_provider="openai",
+        model_info=model_info,
+    )
+
+    assert prompt_cost == pytest.approx(600 * 1e-6 + 400 * 2.5e-7)
+    assert completion_cost == pytest.approx(100 * 2e-6)
+
+
 @pytest.mark.parametrize(
     ("model_info", "expected_prompt_cost"),
     [

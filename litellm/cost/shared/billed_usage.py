@@ -230,9 +230,22 @@ def _prices_at(_version: ModelCostVersion, row: _Row, provider: str | None) -> R
     return RustPrices(row.row, provider)
 
 
+_LEGACY_CACHE_READ_RATE_KEY: Final = "input_cost_per_token_cache_hit"
+
+
+def _with_legacy_cache_read_alias(row: Mapping[str, object]) -> Mapping[str, object]:
+    """``cache_read_input_token_cost`` falls back to the deprecated ``input_cost_per_token_cache_hit``
+    key: the Rust price grammar does not parse that key name, so a deployment that still only sets it
+    would otherwise lose its configured cache-read rate and bill cache reads at the full input rate."""
+    if row.get("cache_read_input_token_cost") is not None:
+        return row
+    legacy_rate: Final = row.get(_LEGACY_CACHE_READ_RATE_KEY)
+    return row if legacy_rate is None else {**row, "cache_read_input_token_cost": legacy_rate}
+
+
 def prices_for(row: Mapping[str, object], provider: str | None) -> RustPrices:
     """``RustPrices`` for ``row``, built once per row object and cost map version."""
-    return _prices_at(model_cost_version(), _Row(row), provider)
+    return _prices_at(model_cost_version(), _Row(_with_legacy_cache_read_alias(row)), provider)
 
 
 def call_context(
