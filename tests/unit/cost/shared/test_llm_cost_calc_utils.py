@@ -4628,6 +4628,41 @@ def test_batch_cost_calculator_claude_haiku_5_5_prompt_length_tiers(
     assert completion_cost == pytest.approx(completion_tokens * output_rate)
 
 
+def test_batch_cost_calculator_bills_uncached_audio_tokens_at_half_the_audio_rate() -> None:
+    """A model with no published ``_batches`` rates falls back to half of every standard rate
+    (https://platform.openai.com/docs/guides/batch: 50% off). Audio input tokens cost far more per
+    token than text (e.g. gpt-audio: $40/MTok audio vs $2.50/MTok text), so billing them at half the
+    *text* rate instead of half their own rate silently undercharges any batch job that uses audio
+    input, exactly the models this fallback exists for since they rarely publish batch-specific rates."""
+    from litellm.cost.batch.calculator import batch_cost_calculator
+
+    model_info: Final = {
+        "input_cost_per_token": 2.5e-06,
+        "input_cost_per_audio_token": 4e-05,
+        "output_cost_per_token": 1e-05,
+    }
+    text_tokens: Final = 500
+    audio_tokens: Final = 500
+
+    prompt_cost, _ = batch_cost_calculator(
+        usage=Usage(
+            prompt_tokens=text_tokens + audio_tokens,
+            completion_tokens=1,
+            total_tokens=text_tokens + audio_tokens + 1,
+            prompt_tokens_details=PromptTokensDetailsWrapper(text_tokens=text_tokens, audio_tokens=audio_tokens),
+        ),
+        model="azure/gpt-audio",
+        custom_llm_provider="azure",
+        model_info=model_info,
+    )
+
+    expected: Final = (
+        text_tokens * model_info["input_cost_per_token"] / 2
+        + audio_tokens * model_info["input_cost_per_audio_token"] / 2
+    )
+    assert prompt_cost == pytest.approx(expected)
+
+
 @pytest.mark.parametrize(
     ("prompt_tokens", "expected"),
     [

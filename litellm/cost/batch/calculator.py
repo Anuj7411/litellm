@@ -195,7 +195,13 @@ def _half_price_prompt_cost(
 ) -> float:
     details: Final = parse_prompt_tokens_details(usage)
     cache_creation_tokens: Final = details["cache_creation_tokens"]
-    base_input_tokens: Final = get_billable_input_tokens(usage) - cache_creation_tokens
+    audio_tokens: Final = details["audio_tokens"]
+    image_tokens: Final = details["image_tokens"]
+    video_tokens: Final = details["video_tokens"]
+    base_input_tokens: Final = max(
+        get_billable_input_tokens(usage) - cache_creation_tokens - audio_tokens - image_tokens - video_tokens, 0
+    )
+    half_input_rate: Final = input_cost_per_token / 2
     cache_read_cost_key: Final = get_service_tier_cost_key("cache_read_input_token_cost", None)
     half_cache_read_rate: Final = (get_cost_per_unit(model_info, cache_read_cost_key, 0.0) or 0.0) / 2
     cached_audio_rate: Final = _batch_or_half(
@@ -208,6 +214,24 @@ def _half_price_prompt_cost(
         _standard_rate(model_info, "cache_read_input_image_token_cost", usage.prompt_tokens),
         default=half_cache_read_rate,
     )
+    # Uncached audio/image/video prompt tokens bill at their own modality rate (halved for the
+    # batch discount), not the plain text rate: those modalities are priced well above text per
+    # token, and lumping them into base_input_tokens silently undercharged batch jobs that use them.
+    audio_rate: Final = _batch_or_half(
+        _optional_batch_rate(model_info, "input_cost_per_audio_token_batches", usage.prompt_tokens),
+        _standard_rate(model_info, "input_cost_per_audio_token", usage.prompt_tokens),
+        default=half_input_rate,
+    )
+    image_rate: Final = _batch_or_half(
+        _optional_batch_rate(model_info, "input_cost_per_image_token_batches", usage.prompt_tokens),
+        _standard_rate(model_info, "input_cost_per_image_token", usage.prompt_tokens),
+        default=half_input_rate,
+    )
+    video_rate: Final = _batch_or_half(
+        _optional_batch_rate(model_info, "input_cost_per_video_token_batches", usage.prompt_tokens),
+        _standard_rate(model_info, "input_cost_per_video_token", usage.prompt_tokens),
+        default=half_input_rate,
+    )
     cached_audio_tokens: Final = details["cache_hit_audio_tokens"]
     cached_image_tokens: Final = details["cached_image_tokens"]
     cached_text_tokens: Final = max(details["cache_hit_tokens"] - cached_audio_tokens - cached_image_tokens, 0)
@@ -216,7 +240,10 @@ def _half_price_prompt_cost(
         input_cost_per_token if configured_cache_creation_cost is None else configured_cache_creation_cost
     )
     return (
-        base_input_tokens * input_cost_per_token / 2
+        base_input_tokens * half_input_rate
+        + audio_tokens * audio_rate
+        + image_tokens * image_rate
+        + video_tokens * video_rate
         + cached_text_tokens * half_cache_read_rate
         + cached_audio_tokens * cached_audio_rate
         + cached_image_tokens * cached_image_rate
