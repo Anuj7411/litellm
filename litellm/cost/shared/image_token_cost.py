@@ -70,6 +70,7 @@ def calculate_image_token_cost(
     report_token_cost: ImageTokenCostReporter | None,
     vertex_location: str | None = None,
     service_tier: str | None = None,
+    data_residency: str | None = None,
 ) -> float:
     pricing: Final = (
         get_model_info(model=model, custom_llm_provider=custom_llm_provider) if model_info is None else model_info
@@ -82,6 +83,7 @@ def calculate_image_token_cost(
         model_info=pricing,
         vertex_location=vertex_location,
         service_tier=service_tier,
+        data_residency=data_residency,
         current_time=billing_time,
     )
     if report_token_cost is not None:
@@ -92,6 +94,7 @@ def calculate_image_token_cost(
             model_info=pricing,
             vertex_location=vertex_location,
             service_tier=service_tier,
+            data_residency=data_residency,
             current_time=billing_time,
         )
         report_token_cost(input_cost, output_cost, breakdown)
@@ -129,6 +132,7 @@ def calculate_image_response_cost_from_usage(
     model_info: ModelInfo | None = None,
     vertex_location: str | None = None,
     service_tier: str | None = None,
+    data_residency: str | None = None,
     *,
     report_token_cost: ImageTokenCostReporter | None = None,
     infer_full_cache_split: bool = False,
@@ -229,6 +233,7 @@ def calculate_image_response_cost_from_usage(
         model_info=model_info,
         vertex_location=vertex_location,
         service_tier=service_tier,
+        data_residency=data_residency,
         report_token_cost=report_token_cost,
     )
 
