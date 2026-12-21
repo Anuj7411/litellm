@@ -3341,6 +3341,39 @@ def test_vertex_deployment_priced_per_character_bills_its_characters_when_its_id
     assert cost == pytest.approx(5 * 1e-2 + 5 * 2e-2)
 
 
+def test_vertex_deployment_priced_per_character_bills_completion_characters_above_128k_tokens() -> None:
+    """A completion whose character count crosses the 128k-token-equivalent threshold must still bill the
+    character-based above-128k rate against the completion's characters, not its (much smaller) token count."""
+    model: Final = _MODEL_USED_AS_ID
+    litellm.register_model({f"vertex_ai/{model}": dict(_VERTEX_CATALOG_ROW)}, persist_across_reloads=False)
+    litellm.register_model(
+        {
+            model: {
+                "mode": "chat",
+                "input_cost_per_character": 1e-2,
+                "output_cost_per_character": 2e-2,
+                "output_cost_per_character_above_128k_tokens": 3e-2,
+            }
+        },
+        persist_across_reloads=False,
+    )
+    completion_characters: Final = 40_000  # * 4 > 128_000 tokens, so the above-128k rate applies
+
+    cost: Final = completion_cost(
+        completion_response=ModelResponse(
+            choices=[Choices(message=Message(content="a" * completion_characters))],
+            usage=Usage(prompt_tokens=2, completion_tokens=100, total_tokens=102),
+        ),
+        model=model,
+        messages=[{"role": "user", "content": "hello"}],
+        custom_llm_provider="vertex_ai",
+        custom_pricing=True,
+        router_model_id=model,
+    )
+
+    assert cost == pytest.approx(5 * 1e-2 + completion_characters * 3e-2)
+
+
 def test_rerank_deployment_bills_its_query_price_when_its_id_is_its_model_name() -> None:
     litellm.register_model(
         {
