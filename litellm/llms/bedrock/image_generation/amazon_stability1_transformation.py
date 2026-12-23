@@ -146,9 +146,18 @@ class AmazonStabilityConfig:
         _steps = optional_params.get("steps", 50)
         steps = "max-steps" if _steps > 50 else "50-steps"
 
-        # size is stored in model_prices_and_context_window.json as 1024-x-1024
-        # current size has 1024x1024
-        size = size or "1024-x-1024"
+        # Bedrock image responses never carry the requested size, so `size` here is
+        # just a generic placeholder from the caller. Prefer the width/height the
+        # request actually used (set in optional_params by map_openai_params); v0
+        # defaults to 512x512 and v1 to 1024x1024, and only the 512 and max tiers
+        # exist for v0, so assuming 1024x1024 for it breaks cost lookup entirely.
+        width = optional_params.get("width")
+        height = optional_params.get("height")
+        if width is not None and height is not None:
+            size = f"{width}-x-{height}"
+        elif size is None:
+            default_dim = 512 if "diffusion-xl-v0" in model else 1024
+            size = f"{default_dim}-x-{default_dim}"
         model = f"{size}/{steps}/{model}"
 
         get_model_info = get_cached_model_info()
