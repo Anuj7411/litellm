@@ -452,6 +452,101 @@ class TestAzureModelRouterCostBreakdown:
             "Azure Model Router Flat Cost"
         ] == pytest.approx(expected_flat_cost, rel=1e-9)
 
+    def test_flat_cost_not_double_charged_when_response_model_is_router_shaped(self):
+        """completion_cost() must not add the Model Router flat cost twice.
+
+        cost_per_token() already folds the flat cost into prompt_cost whenever the
+        response model itself looks like a router name; _get_additional_costs() must not
+        add that same fee again into the final cost.
+        """
+        from litellm.cost_calculator import completion_cost
+        from litellm.types.utils import Choices, Message, ModelResponse, Usage
+
+        response = ModelResponse(
+            id="test-456",
+            choices=[
+                Choices(
+                    finish_reason="stop",
+                    index=0,
+                    message=Message(role="assistant", content="Test response"),
+                )
+            ],
+            created=1234567890,
+            model="azure-model-router",
+            object="chat.completion",
+            usage=Usage(prompt_tokens=5000, completion_tokens=2000, total_tokens=7000),
+        )
+        response._hidden_params = {"custom_llm_provider": "azure_ai"}
+
+        cost = completion_cost(
+            completion_response=response,
+            model="azure-model-router",
+            custom_llm_provider="azure_ai",
+        )
+
+        expected_flat_cost = (
+            5000 * AZURE_MODEL_ROUTER_FLAT_COST_PER_M_INPUT_TOKENS / 1_000_000
+        )
+        assert cost == pytest.approx(expected_flat_cost, rel=1e-9)
+
+    def test_flat_cost_not_double_charged_when_request_model_is_router_shaped(self):
+        """completion_cost() must not add the Model Router flat cost twice when the
+        response has been resolved to the actual underlying model but the original
+        request (tracked on the logging object) was made via the Model Router.
+        """
+        from datetime import datetime
+
+        from litellm.cost_calculator import completion_cost
+        from litellm.litellm_core_utils.litellm_logging import Logging
+        from litellm.litellm_core_utils.llm_cost_calc.utils import (
+            generic_cost_per_token,
+        )
+        from litellm.types.utils import Choices, Message, ModelResponse, Usage
+
+        logging_obj = Logging(
+            model="azure_ai/model_router/model-router",
+            messages=[{"role": "user", "content": "Hello"}],
+            stream=False,
+            call_type="completion",
+            start_time=datetime.now(),
+            litellm_call_id="test-789",
+            function_id="test-function",
+        )
+        usage = Usage(prompt_tokens=10000, completion_tokens=5000, total_tokens=15000)
+        response = ModelResponse(
+            id="test-789",
+            choices=[
+                Choices(
+                    finish_reason="stop",
+                    index=0,
+                    message=Message(role="assistant", content="Hello"),
+                )
+            ],
+            created=1234567890,
+            model="gpt-5-nano-2025-08-07",
+            object="chat.completion",
+            usage=usage,
+        )
+        response._hidden_params = {"custom_llm_provider": "azure_ai"}
+
+        cost = completion_cost(
+            completion_response=response,
+            model="gpt-5-nano-2025-08-07",
+            custom_llm_provider="azure_ai",
+            litellm_logging_obj=logging_obj,
+        )
+
+        underlying_prompt_cost, underlying_completion_cost = generic_cost_per_token(
+            model="gpt-5-nano-2025-08-07", usage=usage, custom_llm_provider="azure_ai"
+        )
+        expected_flat_cost = (
+            10000 * AZURE_MODEL_ROUTER_FLAT_COST_PER_M_INPUT_TOKENS / 1_000_000
+        )
+        expected_total = (
+            underlying_prompt_cost + underlying_completion_cost + expected_flat_cost
+        )
+        assert cost == pytest.approx(expected_total, rel=1e-9)
+
 
 class TestAzureAIServiceTierCostCalculation:
     """Test that service_tier is passed through Azure AI cost calculation."""

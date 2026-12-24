@@ -39,6 +39,9 @@ from litellm.llms.azure.cost_calculation import (
     cost_per_token as azure_openai_cost_per_token,
 )
 from litellm.llms.azure_ai.cost_calculator import (
+    _is_azure_model_router as _azure_ai_is_model_router_name,
+)
+from litellm.llms.azure_ai.cost_calculator import (
     cost_per_token as azure_ai_cost_per_token,
 )
 from litellm.llms.base_llm.search.transformation import SearchResponse
@@ -1681,8 +1684,21 @@ def completion_cost(  # noqa: PLR0915
                         prompt_tokens=prompt_tokens or 0,
                         completion_tokens=completion_tokens or 0,
                     )
+                    # cost_per_token() above already folds the Model Router flat cost into
+                    # prompt_tokens_cost_usd_dollar whenever it detects a router request from
+                    # `model` or `request_model` (see azure_ai_cost_per_token's is_router_request).
+                    # _get_additional_costs() detects the same router request independently (it also
+                    # checks the response's hidden model name), so adding its result below would
+                    # charge the flat fee twice whenever both detectors agree.
+                    router_fee_already_in_prompt_cost = _azure_ai_is_model_router_name(
+                        model
+                    ) or (
+                        request_model_for_cost is not None
+                        and _azure_ai_is_model_router_name(request_model_for_cost)
+                    )
                 else:
                     additional_costs = None
+                    router_fee_already_in_prompt_cost = False
 
                 _final_cost = (
                     prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
@@ -1697,7 +1713,7 @@ def completion_cost(  # noqa: PLR0915
                     )
                 )
                 _final_cost += cost_for_built_in_tools
-                if additional_costs:
+                if additional_costs and not router_fee_already_in_prompt_cost:
                     _final_cost += sum(additional_costs.values())
 
                 original_cost = _final_cost
