@@ -82,7 +82,7 @@ impl Quote<'_> {
             } => self
                 .long_lived_write(meter)
                 .map(Rate::own)
-                .or_else(|| self.fallback_rate(&Meter::CACHE_WRITE)),
+                .or_else(|| self.twelve_hour_write_at_the_published_premium()),
             Meter::CacheRead { mode, .. } => {
                 self.listed_price(meter).map(Rate::own).or_else(|| {
                     self.fallback_rate(&Meter::CacheRead {
@@ -223,6 +223,18 @@ impl Quote<'_> {
             (Some(twice_input), _) => Some(twice_input),
             (None, scaled_write) => scaled_write,
         }
+    }
+
+    /// A row with no twelve-hour write price bills one at twice its base write rate, the premium OpenAI's
+    /// Responses API publishes for its extended prompt-cache retention tier over the default 30-minute
+    /// write (every row in the cost map that prices both bills the twelve-hour write at exactly 2x the
+    /// base write). A row whose base write is free stays free, since 0 doubled is still 0
+    fn twelve_hour_write_at_the_published_premium(&self) -> Option<Rate> {
+        let write = self.fallback_rate(&Meter::CACHE_WRITE)?;
+        Some(Rate {
+            unit_price: write.unit_price.doubled(),
+            fallback_from: write.fallback_from,
+        })
     }
 
     /// A long-lived write reads a band only when its own tier prices it there. Python falls back to
@@ -458,11 +470,51 @@ mod tests {
         ]);
         assert_eq!(
             quote_rate(&prices, &call(), 10, &CACHE_WRITE_TWELVE_HOURS),
-            Some((1.25, Some(CACHE_WRITE)))
+            Some((2.5, Some(CACHE_WRITE)))
         );
         assert_eq!(
             quote_rate(&prices, &call(), 10, &EXPLICIT),
             Some((0.1, Some(CACHE_READ)))
+        );
+    }
+
+    #[rstest]
+    #[case::twice_the_base_write(
+        &[(CACHE_WRITE, Standard, BASE, 1.25)],
+        10,
+        (2.5, Some(CACHE_WRITE))
+    )]
+    #[case::its_own_price_stands(
+        &[(CACHE_WRITE, Standard, BASE, 1.25), (CACHE_WRITE_TWELVE_HOURS, Standard, BASE, 3.0)],
+        10,
+        (3.0, None)
+    )]
+    #[case::free_when_the_row_lists_writes_as_free(
+        &[(CACHE_WRITE, Standard, BASE, 0.0)],
+        10,
+        (0.0, Some(CACHE_WRITE))
+    )]
+    fn a_twelve_hour_write_without_its_own_price_bills_the_published_premium(
+        #[case] rates: &[(Meter, ServiceTier, Band, f64)],
+        #[case] prompt_tokens: u64,
+        #[case] expected: (f64, Option<Meter>),
+    ) {
+        assert_eq!(
+            quote_rate(
+                &prices(rates),
+                &call(),
+                prompt_tokens,
+                &CACHE_WRITE_TWELVE_HOURS
+            ),
+            Some(expected)
+        );
+    }
+
+    #[rstest]
+    fn a_twelve_hour_write_with_no_price_anywhere_has_no_rate() {
+        assert_eq!(
+            quote_rate(&prices(&[]), &call(), 10, &CACHE_WRITE_TWELVE_HOURS),
+            None
         );
     }
 
