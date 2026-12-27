@@ -26,6 +26,7 @@ from litellm.litellm_core_utils.llm_response_utils.response_metadata import (
     response_timing_metrics,
     update_response_metadata,
 )
+from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
@@ -284,6 +285,95 @@ class TestDictResultsSkipMetadataUpdate:
 
         assert result._hidden_params["_response_ms"] == 1000.0
         assert "litellm_overhead_time_ms" not in result._hidden_params
+
+
+class TestFreshStreamCostNotPricedEarly:
+    """Regression for the x-litellm-response-cost header on a stream: a brand-new
+    CustomStreamWrapper has not read any chunk yet, so pricing it now computes a margin
+    or discount's flat adjustment of a zero base (e.g. a configured fixed cost margin),
+    not the call's real, usage-based cost. update_response_metadata must defer that
+    pricing to stream end (CustomStreamWrapper._response_cost_pending) instead of also
+    storing the placeholder amount as _hidden_params["response_cost"], which the proxy's
+    x-litellm-response-cost header reads before the stream has run."""
+
+    def _make_logging_obj(self, cost: float = 0.001) -> MagicMock:
+        logging_obj = MagicMock()
+        logging_obj.stream = True
+        logging_obj.call_type = "completion"
+        logging_obj.model_call_details = {"custom_llm_provider": "openai", "litellm_params": {}}
+        logging_obj.caching_details = None
+        logging_obj.litellm_call_id = "test-call-id"
+        logging_obj.messages = [{"role": "user", "content": "hi"}]
+        logging_obj.stream_options = None
+        logging_obj.completion_start_time = None
+        logging_obj.llm_caching_handler = None
+        logging_obj.response_cost_calculator = MagicMock(return_value=cost)
+        return logging_obj
+
+    def _make_wrapper(self, logging_obj: MagicMock) -> CustomStreamWrapper:
+        return CustomStreamWrapper(
+            completion_stream=iter(()),
+            model="gpt-4o-mini",
+            logging_obj=logging_obj,
+            custom_llm_provider="openai",
+        )
+
+    def test_fresh_stream_wrapper_defers_cost_instead_of_pricing_a_zero_base(self):
+        logging_obj = self._make_logging_obj(cost=0.001)
+        wrapper = self._make_wrapper(logging_obj)
+
+        update_response_metadata(
+            result=wrapper,
+            logging_obj=logging_obj,
+            model="gpt-4o-mini",
+            kwargs={},
+            start_time=datetime.datetime(2025, 1, 1, 0, 0, 0),
+            end_time=datetime.datetime(2025, 1, 1, 0, 0, 1),
+        )
+
+        logging_obj.response_cost_calculator.assert_not_called()
+        assert "response_cost" not in wrapper._hidden_params
+        assert wrapper._response_cost_pending is True
+
+    def test_cache_hit_stream_still_prices_immediately(self):
+        """A cache-hit response's cost is already known (0, typically), so it is not deferred."""
+        logging_obj = self._make_logging_obj(cost=0.0)
+        wrapper = self._make_wrapper(logging_obj)
+
+        update_response_metadata(
+            result=wrapper,
+            logging_obj=logging_obj,
+            model="gpt-4o-mini",
+            kwargs={},
+            start_time=datetime.datetime(2025, 1, 1, 0, 0, 0),
+            end_time=datetime.datetime(2025, 1, 1, 0, 0, 1),
+            cache_hit=True,
+        )
+
+        logging_obj.response_cost_calculator.assert_called_once()
+        assert wrapper._hidden_params["response_cost"] == 0.0
+        assert wrapper._response_cost_pending is False
+
+    def test_stream_wrapper_with_an_already_known_cost_is_not_deferred(self):
+        """A stream wrapper the router already priced (e.g. a Rust-routed stream) is not a
+        fresh, unpriced stream: _defer_fresh_stream_cost only applies when no cost is set yet,
+        so this one keeps pricing (and re-pricing) eagerly, same as before this fix."""
+        logging_obj = self._make_logging_obj(cost=0.057)
+        wrapper = self._make_wrapper(logging_obj)
+        wrapper._hidden_params["response_cost"] = 0.057
+
+        update_response_metadata(
+            result=wrapper,
+            logging_obj=logging_obj,
+            model="gpt-4o-mini",
+            kwargs={},
+            start_time=datetime.datetime(2025, 1, 1, 0, 0, 0),
+            end_time=datetime.datetime(2025, 1, 1, 0, 0, 1),
+        )
+
+        logging_obj.response_cost_calculator.assert_called_once()
+        assert wrapper._hidden_params["response_cost"] == 0.057
+        assert wrapper._response_cost_pending is False
 
 
 class TestResponseTimingMetrics:

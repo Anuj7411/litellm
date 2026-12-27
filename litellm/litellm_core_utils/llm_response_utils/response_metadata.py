@@ -185,13 +185,22 @@ def _reported_api_base(configured: str | None, logging_obj: LiteLLMLoggingObject
     return _origin(called)
 
 
-def _defer_fresh_stream_cost(result: object, cache_hit: bool | None) -> None:
+def _defer_fresh_stream_cost(result: object, cache_hit: bool | None) -> bool:
+    """Defer a fresh stream's cost to stream end, and report whether it did.
+
+    A deferred stream's cost is not known yet, so the caller must not also price it from the
+    placeholder usage a brand-new ``CustomStreamWrapper`` carries: that would store a margin or
+    discount's flat adjustment of a zero base as the call's cost, which ``x-litellm-response-cost``
+    would then report instead of omitting, while the real, later cost is what spend logs bill.
+    """
     if (
         isinstance(result, CustomStreamWrapper)
         and cache_hit is not True
         and result.hidden_params.get("response_cost") is None
     ):
         result.defer_response_cost_to_stream_end()
+        return True
+    return False
 
 
 class ResponseMetadata:
@@ -222,7 +231,7 @@ class ResponseMetadata:
         otherwise price the cached response as a fresh call.
         """
 
-        _defer_fresh_stream_cost(self.result, cache_hit)
+        stream_cost_deferred: Final = _defer_fresh_stream_cost(self.result, cache_hit)
         ## ADD OTHER HIDDEN PARAMS
         model_info: Final = kwargs.get("model_info", {}) or {}
         model_id: Final = model_info.get("id", None)
@@ -235,7 +244,7 @@ class ResponseMetadata:
             "model_id": model_id,
             **(
                 {}
-                if isinstance(self.result, PricedAtStreamEnd)
+                if stream_cost_deferred or isinstance(self.result, PricedAtStreamEnd)
                 else {
                     "response_cost": logging_obj.response_cost_calculator(
                         result=self.result,
