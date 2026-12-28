@@ -7163,13 +7163,18 @@ def test_extract_cache_creation_tokens_zero_when_missing():
 
 def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
     """
-    Anthropic providers report cache tokens at the top level of Usage, and
-    `prompt_tokens` EXCLUDES them. The helper expects `prompt_tokens` to
-    include cache tokens, so cost_per_token must adjust before invoking it —
-    otherwise regular_prompt_tokens goes negative and clamps to 0.
+    Regression test for https://github.com/BerriAI/litellm/issues/40006.
+
+    AnthropicConfig.calculate_usage() (and the Bedrock Converse / Vertex Gemini
+    equivalents) already add cache_read_input_tokens and
+    cache_creation_input_tokens into prompt_tokens before building the Usage
+    object, so prompt_tokens here (2000) already INCLUDES the 1500 cache-read
+    and 300 cache-creation tokens (200 are fresh). custom_cost_per_token must
+    not add them again, or cache-heavy requests get billed at several times
+    the correct rate.
     """
     usage = Usage(
-        prompt_tokens=2000,
+        prompt_tokens=2000,  # 200 fresh + 1500 cache-read + 300 cache-creation
         completion_tokens=100,
         total_tokens=2100,
         cache_read_input_tokens=1500,
@@ -7197,11 +7202,36 @@ def test_custom_pricing_anthropic_style_cache_tokens_not_double_counted():
         },
     )
 
-    # Anthropic prompt_tokens=2000 excludes cache. After normalization the
-    # helper sees 2000 + 1500 + 300 = 3800, of which 2000 are uncached.
-    expected = 2000 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375 + 100 * 0.000015
+    # Only the 200 fresh tokens are billed at the full input rate; the cache
+    # tokens are billed once each, at their own rate.
+    expected = 200 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375 + 100 * 0.000015
 
     assert cost == pytest.approx(expected)
+
+
+def test_custom_pricing_anthropic_legacy_kwargs_without_usage_object():
+    """
+    The legacy `litellm.cost_per_token(..., cache_read_input_tokens=...)` call
+    path (no usage_object) still passes a prompt_tokens count that excludes
+    cache tokens, so those must still be added back in for that path only.
+    """
+    prompt_cost, completion_cost = litellm.cost_per_token(
+        model="claude-3-5-sonnet",
+        prompt_tokens=200,  # fresh tokens only, cache excluded (legacy convention)
+        completion_tokens=100,
+        cache_read_input_tokens=1500,
+        cache_creation_input_tokens=300,
+        custom_cost_per_token={
+            "input_cost_per_token": 0.000003,
+            "output_cost_per_token": 0.000015,
+            "cache_read_input_token_cost": 0.0000003,
+            "cache_creation_input_token_cost": 0.00000375,
+        },
+    )
+
+    expected_prompt_cost = 200 * 0.000003 + 1500 * 0.0000003 + 300 * 0.00000375
+    assert prompt_cost == pytest.approx(expected_prompt_cost)
+    assert completion_cost == pytest.approx(100 * 0.000015)
 
 
 def test_custom_pricing_without_cache_keys_preserves_legacy_behavior():
