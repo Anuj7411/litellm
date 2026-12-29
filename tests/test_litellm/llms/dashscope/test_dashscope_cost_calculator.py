@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath("../../../.."))
 
 import litellm
 from litellm.llms.dashscope.cost_calculator import (
+    _calculate_tiered_cost,
     cost_per_token as dashscope_cost_per_token,
 )
 from litellm.types.utils import Usage, PromptTokensDetailsWrapper
@@ -100,6 +101,34 @@ class TestDashscopeCostCalculator:
 
         assert math.isclose(prompt_cost, expected_prompt_cost, rel_tol=1e-10)
         assert math.isclose(completion_cost, expected_completion_cost, rel_tol=1e-10)
+
+    def test_calculate_tiered_cost_honors_explicit_zero_rate(self):
+        """
+        Regression test: a tier that explicitly prices a cost component at
+        0.0 (e.g. a free cache-read promotion) must be billed as free, not
+        silently fall back to another key's rate.
+
+        Previously `tier.get(cost_key) or tier.get(fallback_cost_key, 0)`
+        treated an explicit `0.0` as "missing" (since 0.0 is falsy in
+        Python) and incorrectly charged the fallback rate instead,
+        overbilling the caller for tokens that should have cost nothing.
+        """
+        tiered_pricing = [
+            {
+                "range": [0, 100000],
+                "input_cost_per_token": 1e-06,
+                "cache_read_input_token_cost": 0.0,
+            }
+        ]
+
+        cache_cost = _calculate_tiered_cost(
+            tokens=1000,
+            tiered_pricing=tiered_pricing,
+            cost_key="cache_read_input_token_cost",
+            fallback_cost_key="input_cost_per_token",
+        )
+
+        assert cache_cost == 0.0
 
     def test_dashscope_tiered_pricing_with_caching(self):
         """
