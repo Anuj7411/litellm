@@ -613,6 +613,94 @@ def test_azure_audio_output_cost_calculation():
     ), f"Expected cost {expected_total_cost}, got {cost}"
 
 
+def test_realtime_stream_combines_completion_tokens_details_across_events():
+    """
+    Regression test: BaseTokenUsageProcessor.combine_usage_objects dropped every
+    completion_tokens_details field (reasoning_tokens, audio_tokens, text_tokens, ...)
+    to None whenever it combined usage from more than one response, because it
+    compared the running total to None instead of defaulting it to 0 first (unlike
+    the sibling prompt_tokens_details loop a few lines above it, which already does
+    this correctly). As a result, a realtime session with multiple `response.done`
+    events lost its completion-token breakdown entirely, and every completion token
+    -- reasoning tokens included -- was billed at the flat text rate instead of its
+    own, usually higher, per-token rate.
+    """
+    from litellm.cost_calculator import RealtimeAPITokenUsageProcessor
+
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    litellm.model_cost = litellm.get_model_cost_map(url="")
+
+    model = "dashscope/qwen-turbo"
+    model_info = litellm.get_model_info(model=model)
+    assert (
+        model_info["output_cost_per_reasoning_token"]
+        != model_info["output_cost_per_token"]
+    )
+
+    results: OpenAIRealtimeStreamList = [
+        {"type": "session.created", "session": {"model": model}},
+        {
+            "type": "response.done",
+            "response": {
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "total_tokens": 150,
+                    "output_tokens_details": {
+                        "reasoning_tokens": 30,
+                        "text_tokens": 20,
+                    },
+                }
+            },
+        },
+        {
+            "type": "response.done",
+            "response": {
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "total_tokens": 150,
+                    "output_tokens_details": {
+                        "reasoning_tokens": 30,
+                        "text_tokens": 20,
+                    },
+                }
+            },
+        },
+    ]
+
+    combined_usage_object = RealtimeAPITokenUsageProcessor.collect_and_combine_usage_from_realtime_stream_results(
+        results=results,
+    )
+
+    # The breakdown from both events must be summed, not dropped to None/0.
+    assert combined_usage_object.completion_tokens_details is not None
+    assert combined_usage_object.completion_tokens_details.reasoning_tokens == 60
+    assert combined_usage_object.completion_tokens_details.text_tokens == 40
+
+    cost = handle_realtime_stream_cost_calculation(
+        results=results,
+        combined_usage_object=combined_usage_object,
+        custom_llm_provider="dashscope",
+        litellm_model_name=model,
+    )
+
+    expected_cost = (
+        200 * model_info["input_cost_per_token"]
+        + 40 * model_info["output_cost_per_token"]
+        + 60 * model_info["output_cost_per_reasoning_token"]
+    )
+    # The bug billed all 100 completion tokens at the flat text rate instead.
+    buggy_cost = (
+        200 * model_info["input_cost_per_token"]
+        + 100 * model_info["output_cost_per_token"]
+    )
+    assert (
+        abs(cost - buggy_cost) > 1e-8
+    ), "Bug: reasoning tokens billed at flat text rate"
+    assert pytest.approx(cost, rel=1e-6) == expected_cost
+
+
 def test_default_image_cost_calculator(monkeypatch):
     from litellm.cost_calculator import default_image_cost_calculator
 
