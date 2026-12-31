@@ -25,11 +25,14 @@ def cost_calculator(
     image_response: ImageResponse,
     custom_llm_provider: str | None = None,
     model_info: ModelInfo | None = None,
+    data_residency: str | None = None,
     *,
     report_token_cost: ImageTokenCostReporter | None = None,
 ) -> float:
     """Calculate cost for OpenAI gpt-image models (token-based pricing)."""
-    rendering_cost: Final = _rendering_cost(model, image_response, custom_llm_provider, model_info, report_token_cost)
+    rendering_cost: Final = _rendering_cost(
+        model, image_response, custom_llm_provider, model_info, data_residency, report_token_cost
+    )
     svg_usage: Final = image_response.svg_usage
     if svg_usage is None:
         return rendering_cost
@@ -42,6 +45,7 @@ def cost_calculator(
                 total_tokens=svg_usage.total_tokens,
             ),
             custom_llm_provider=custom_llm_provider or "openai",
+            data_residency=data_residency,
         )
     except Exception as exc:  # noqa: BLE001  # get_model_info can raise a bare Exception for missing pricing
         verbose_logger.debug("Unable to price SVG authoring usage for model=%s: %s", svg_usage.model, exc)
@@ -56,6 +60,7 @@ def _rendering_cost(
     image_response: ImageResponse,
     custom_llm_provider: str | None,
     model_info: ModelInfo | None,
+    data_residency: str | None,
     report_token_cost: ImageTokenCostReporter | None,
 ) -> float:
     provider: Final = custom_llm_provider or "openai"
@@ -80,6 +85,7 @@ def _rendering_cost(
             image_response=image_response,
             custom_llm_provider=provider,
             model_info=price_table,
+            data_residency=data_residency,
             report_token_cost=report_token_cost,
             infer_full_cache_split=provider in _FULL_CACHE_SPLIT_PROVIDERS,
         )
@@ -94,6 +100,7 @@ def _rendering_cost(
             usage=usage,
             custom_llm_provider=provider,
             model_info=price_table,
+            data_residency=data_residency,
             report_token_cost=report_token_cost,
         )
 

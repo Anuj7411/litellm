@@ -32,6 +32,7 @@ def image_generation_cost(
     model_info: ModelInfo | None,
     vertex_location: str | None,
     service_tier: str | None,
+    data_residency: str | None,
     include_breakdown: bool,
 ) -> ImageGenerationCost:
     return _IMAGE_COST_CALCULATOR.calculate(
@@ -47,6 +48,7 @@ def image_generation_cost(
             model_info=model_info,
             vertex_location=vertex_location,
             service_tier=service_tier,
+            data_residency=data_residency,
             include_breakdown=include_breakdown,
         )
     )

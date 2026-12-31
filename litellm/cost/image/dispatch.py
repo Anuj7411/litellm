@@ -43,6 +43,7 @@ def _openai_image_cost_from_usage(
     image_response: ImageResponse,
     custom_llm_provider: str,
     pricing: ModelInfo | None,
+    data_residency: str | None,
     report_token_cost: ImageTokenCostReporter | None,
 ) -> float | None:
     from litellm.cost.image.providers.openai import cost_calculator as openai_gpt_image_cost_calculator
@@ -53,6 +54,7 @@ def _openai_image_cost_from_usage(
         image_response=image_response,
         custom_llm_provider=custom_llm_provider,
         model_info=pricing,
+        data_residency=data_residency,
     )
     if "gpt-image" in model.lower() or (
         _deployment_prices_image_from_usage(pricing, image_response) and bill_usage() > 0
@@ -171,6 +173,7 @@ class CostCalculatorUtils:
         model_info: ModelInfo | None = None,
         vertex_location: str | None = None,
         service_tier: str | None = None,
+        data_residency: str | None = None,
         *,
         report_token_cost: ImageTokenCostReporter | None = None,
     ) -> float:
@@ -303,7 +306,7 @@ class CostCalculatorUtils:
             or custom_llm_provider == litellm.LlmProviders.AZURE.value
         ):
             usage_cost: Final = _openai_image_cost_from_usage(
-                model, completion_response, custom_llm_provider, pricing, report_token_cost
+                model, completion_response, custom_llm_provider, pricing, data_residency, report_token_cost
             )
             if usage_cost is not None:
                 return usage_cost
