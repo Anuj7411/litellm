@@ -4346,6 +4346,33 @@ def test_route_image_generation_cost_openai_honors_deployment_input_cost_per_ima
 
 
 @pytest.mark.parametrize(
+    ("model", "model_info", "num_images", "expected_cost"),
+    [
+        ("amazon.titan-image-generator-v2:0", {"output_cost_per_image": 0.02}, 3, 0.06),
+        ("stability.stable-image-core-v1:0", {"output_cost_per_image": 0.02}, 3, 0.06),
+        ("amazon.titan-image-generator-v2:0", {"output_cost_per_image": 0.0}, 3, 0.0),
+        ("amazon.titan-image-generator-v2:0", None, 3, 3 * 0.008),
+    ],
+)
+def test_route_image_generation_cost_bedrock_honors_deployment_price(
+    _local_model_cost_map: None,
+    model: str,
+    model_info: ModelInfo | None,
+    num_images: int,
+    expected_cost: float,
+) -> None:
+    cost = CostCalculatorUtils.route_image_generation_cost_calculator(
+        model=model,
+        completion_response=_image_response(num_images),
+        custom_llm_provider="bedrock",
+        call_type="image_generation",
+        model_info=model_info,
+    )
+
+    assert cost == pytest.approx(expected_cost)
+
+
+@pytest.mark.parametrize(
     ("custom_llm_provider", "model"),
     [
         ("gemini", "gemini/unlisted-image-model"),
